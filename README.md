@@ -1,13 +1,16 @@
 # Yearbook
 
-A shared photo album that assembles itself. The host puts a QR code on the table, guests upload from their phone browser with no app and no account, and afterwards everyone finds the photos they are in.
+An event photo album that guests can join with a QR code. Open the link on a phone, upload photos without an account, and watch the gallery fill as each image is processed.
 
-- Design document: `docs/SDD.md` (diagrams regenerate with `uv run docs/diagrams/build.py`)
-- Rules every app follows: `docs/CONVENTIONS.md`
-- API contract: `packages/openapi/openapi.yaml`
-- Agent notes for this repo: `CLAUDE.md`
+[Try it locally](#run-with-docker) · [System design](docs/SDD.md) · [Upload sequence](docs/diagrams/seq-upload.png) · [OpenAPI contract](packages/openapi/openapi.yaml)
 
-## What is in the repo
+## From upload to gallery
+
+The browser uploads directly to object storage using a signed URL. A Go API queues the work in PostgreSQL, and Python workers generate thumbnails, read metadata and group duplicates. The TypeScript client receives server-sent events as each image becomes available. Uploads larger than 64 MiB can resume in parts.
+
+[Ingestion pipeline](docs/diagrams/ingest-pipeline.png) · [Data model](docs/diagrams/er-diagram.png) · [Search assistant](docs/diagrams/seq-agent.png)
+
+## Services
 
 | Path | What | Runs as |
 |---|---|---|
@@ -19,16 +22,17 @@ A shared photo album that assembles itself. The host puts a QR code on the table
 | `packages/openapi` | The contract; Go stubs and TypeScript types are generated from it | |
 | `infra` | Compose, migrations, S3 init, Caddy configs | |
 
-## Option A: everything in containers (quickest look)
+## Run with Docker
 
-Needs Docker with Compose v2. Nothing else.
+Start the local stack with Docker Compose v2.
 
 ```sh
-git clone <this repo> yearbook && cd yearbook
+git clone https://github.com/hakanduranC/yearbook.git
+cd yearbook
 docker compose -f infra/compose.yaml --profile app up --build -d
 ```
 
-Then open http://localhost:8000. To get an event to look at:
+Open [the local gallery](http://localhost:8000). To create a sample event, run the seed command below.
 
 ```sh
 docker compose -f infra/compose.yaml --profile app run --rm --entrypoint /app/ybctl api seed --fixtures /fixtures
@@ -42,7 +46,7 @@ What runs: Postgres with pgvector, SeaweedFS as the S3 store (`:8333`), Mailpit,
 
 Stop with `docker compose -f infra/compose.yaml --profile app down` (add `-v` to wipe data).
 
-## Option B: develop on the host (fast edit-run loop)
+## Develop on the host
 
 Services run in Docker, the three apps run on your machine with hot reload. Toolchains are pinned per project by [mise](https://mise.jdx.dev), so you do not install Go, Node or Python yourself.
 
@@ -106,7 +110,7 @@ Sign in via the printed link (or any email: the magic link is in Mailpit at http
 | 8025 / 1025 | Mailpit UI / SMTP |
 | 5432 | Postgres (`yearbook` / `yearbook`, DBs `yearbook`, `yearbook_test`, `yearbook_test_worker`) |
 
-## Tests, three levels
+## Testing
 
 | Level | Where | Command |
 |---|---|---|
@@ -114,10 +118,8 @@ Sign in via the printed link (or any email: the magic link is in Mailpit at http
 | Integration | API (real Postgres + S3), worker (real models with `-m ml`), agent (real Postgres checkpointer, fake model and MCP), sandbox (real Docker) | `mise run test` |
 | System | `tests/system`: real HTTP, SSE, mail, storage and workers through the gateway; browser flows with `cd apps/web && E2E_LIVE=1 pnpm test:e2e` | `mise run test:system` |
 
-## How a photo flows
-
-Browser asks the API for an upload intent, PUTs the bytes straight to S3 with a presigned URL (multipart above 64 MiB, resumable), then tells the API it is done. The API queues an `ingest` job in Postgres and pushes `media.queued` over Server-Sent Events, so the grid shows a processing cell at once. A worker claims the job, probes EXIF, decodes HEIC, makes WebP variants, hashes, groups duplicates, and notifies `media.ready`; the API relays it and the cell turns into a thumbnail served from the public bucket. Details and diagrams: `docs/SDD.md` §7–8.
-
 ## Project status
 
-Implemented: guest upload, gallery, lightbox, likes, select + zip, delete, live updates, magic-link login (de/en/tr), create event, QR and share, host review; faces and People with claim, merge and split; "photos of me" and cross-event suggestions; hybrid text search; highlights, albums and public shares; home with swipeable stacks and Your year; owner dashboard; Takeout and folder import with a personal library; privacy controls; the chat assistant with MCP tools, a guarded SQL tool, saved chips and sandboxed self-made tools; Swagger UI. Public-launch items are milestone M7 in `docs/SDD.md` §12.
+The local stack supports event creation, guest uploads, live galleries, albums, access controls, photo search and a chat assistant. The [delivery plan](docs/SDD.md#12-delivery-plan) lists the remaining launch work.
+
+See the [development conventions](docs/CONVENTIONS.md) and [diagram generator](docs/diagrams/build.py) for implementation details.
